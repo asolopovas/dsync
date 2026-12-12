@@ -135,13 +135,3 @@ func TestMySQLDumpFlagsUseExtendedInserts(t *testing.T) {
 		t.Error("mysqlDumpFlags() disables extended inserts")
 	}
 }
-
-func TestStartSpinnerHonorsDisabledOutput(t *testing.T) {
-	spinner := startSpinner("quiet test")
-	if spinner.IsActive {
-		t.Fatal("startSpinner() started live output while pterm output is disabled")
-	}
-	if spinner.Text != "quiet test" {
-		t.Fatalf("startSpinner() text = %q, want %q", spinner.Text, "quiet test")
-	}
-}

@@ -63,42 +63,42 @@ func SyncDB(ctx context.Context, provider DBProvider, cfg *Config, dumpDB bool, 
 	stageCount := 3
 	if len(wordpressRoots) > 0 {
 		stageCount = 4
-		spinner := startSpinner("Preflight: checking local WordPress cache invalidation...")
+		status := startStatus("Preflight: checking local WordPress cache invalidation...")
 		if err := provider.PreflightLocalCache(ctx, wordpressRoots); err != nil {
-			spinner.Fail(fmt.Sprintf("Preflight failed before local database import: %v", err))
+			status.fail(fmt.Sprintf("Preflight failed before local database import: %v", err))
 			return fmt.Errorf("WordPress cache preflight failed before local database import: %w", err)
 		}
-		spinner.Success(fmt.Sprintf("Preflight complete: WordPress cache invalidation ready for %d site(s)", len(wordpressRoots)))
+		status.success(fmt.Sprintf("Preflight complete: WordPress cache invalidation ready for %d site(s)", len(wordpressRoots)))
 	}
 
-	spinner := startSpinner(fmt.Sprintf("Stage 1/%d: starting remote database dump '%s'...", stageCount, cfg.Remote.DB))
+	status := startStatus(fmt.Sprintf("Stage 1/%d: starting remote database dump '%s'...", stageCount, cfg.Remote.DB))
 	dump, err := provider.DumpRemote(ctx)
 	if err != nil {
-		spinner.Fail(fmt.Sprintf("Stage 1/%d failed: remote database dump: %v", stageCount, err))
+		status.fail(fmt.Sprintf("Stage 1/%d failed: remote database dump: %v", stageCount, err))
 		return fmt.Errorf("failed to dump remote db: %w", err)
 	}
 	dump.cancel = cancel
-	spinner.Success(fmt.Sprintf("Stage 1/%d complete: remote dump stream started for '%s'", stageCount, cfg.Remote.DB))
+	status.success(fmt.Sprintf("Stage 1/%d complete: remote dump stream started for '%s'", stageCount, cfg.Remote.DB))
 
 	progress := &dbStreamProgress{}
-	label := fmt.Sprintf("DB 2/%d transform (%s) + 3/%d import local '%s'", stageCount, ReplacementOptionsFromConfig(cfg, cfg.DBReplace).Engine, stageCount, cfg.Local.DB)
-	spinner = startSpinner(label + "...")
-	stopProgress := startDBProgress(ctx, spinner, label, progress)
+	label := fmt.Sprintf("DB 2-3/%d local", stageCount)
+	status = startStatus(label + ": transforming and importing...")
+	stopProgress := startDBProgress(ctx, status, label, progress)
 	if err := writeTransformedDump(ctx, dump, cfg, cfg.DBReplace, dumpDB, "db.sql", provider.WriteLocal, progress); err != nil {
 		stopProgress()
-		spinner.Fail(fmt.Sprintf("Stage 2/%d + 3/%d failed: local database import: %v", stageCount, stageCount, err))
+		status.fail(fmt.Sprintf("Stages 2-3/%d failed: local database import: %v", stageCount, err))
 		return fmt.Errorf("failed to write to local db: %w", err)
 	}
 	stopProgress()
-	spinner.Success(fmt.Sprintf("Stage 3/%d complete: wrote %s to local database '%s'", stageCount, formatBytes(progress.outputBytes.Load()), cfg.Local.DB))
+	status.success(fmt.Sprintf("Stages 2-3/%d complete: wrote %s to local database '%s'", stageCount, formatBytes(progress.outputBytes.Load()), cfg.Local.DB))
 
 	if len(wordpressRoots) > 0 {
-		spinner = startSpinner(fmt.Sprintf("Stage 4/4: invalidating WordPress object cache for %d site(s)...", len(wordpressRoots)))
+		status = startStatus(fmt.Sprintf("Stage 4/4: invalidating WordPress object cache for %d site(s)...", len(wordpressRoots)))
 		if err := provider.FlushLocalCache(ctx, wordpressRoots); err != nil {
-			spinner.Fail(fmt.Sprintf("Stage 4/4 failed: database imported successfully, but WordPress cache invalidation failed: %v", err))
+			status.fail(fmt.Sprintf("Stage 4/4 failed: database imported successfully, but WordPress cache invalidation failed: %v", err))
 			return fmt.Errorf("local database '%s' imported successfully, but WordPress cache invalidation failed: %w", cfg.Local.DB, err)
 		}
-		spinner.Success(fmt.Sprintf("Stage 4/4 complete: invalidated WordPress object cache for %d site(s)", len(wordpressRoots)))
+		status.success(fmt.Sprintf("Stage 4/4 complete: invalidated WordPress object cache for %d site(s)", len(wordpressRoots)))
 	}
 
 	return nil
@@ -140,41 +140,41 @@ func syncDBReverse(ctx context.Context, provider DBProvider, cfg *Config, dumpDB
 	defer cancel()
 	pterm.DefaultSection.Println("Syncing Database (local to remote)")
 
-	spinner := startSpinner(fmt.Sprintf("Stage 1/4: starting local database dump '%s'...", cfg.Local.DB))
+	status := startStatus(fmt.Sprintf("Stage 1/4: starting local database dump '%s'...", cfg.Local.DB))
 	dump, err := provider.DumpLocal(ctx)
 	if err != nil {
-		spinner.Fail(fmt.Sprintf("Stage 1/4 failed: local database dump: %v", err))
+		status.fail(fmt.Sprintf("Stage 1/4 failed: local database dump: %v", err))
 		return fmt.Errorf("failed to dump local db: %w", err)
 	}
 	dump.cancel = cancel
-	spinner.Success(fmt.Sprintf("Stage 1/4 complete: local dump stream started for '%s'", cfg.Local.DB))
+	status.success(fmt.Sprintf("Stage 1/4 complete: local dump stream started for '%s'", cfg.Local.DB))
 
 	var reversedReplacements []DBReplace
 	for _, r := range slices.Backward(cfg.DBReplace) {
 		reversedReplacements = append(reversedReplacements, DBReplace{From: r.To, To: r.From})
 	}
 
-	spinner = startSpinner("Stage 2/4: backing up remote database before import...")
+	status = startStatus("Stage 2/4: backing up remote database before import...")
 	if err := provider.BackupRemote(ctx); err != nil {
 		cancel()
 		_ = dump.Reader.Close()
 		err = errors.Join(err, dump.Wait())
-		spinner.Fail(fmt.Sprintf("Stage 2/4 failed: remote database backup: %v", err))
+		status.fail(fmt.Sprintf("Stage 2/4 failed: remote database backup: %v", err))
 		return fmt.Errorf("failed to backup remote db: %w", err)
 	}
-	spinner.Success("Stage 2/4 complete: remote database backup created")
+	status.success("Stage 2/4 complete: remote database backup created")
 
 	progress := &dbStreamProgress{}
-	label := fmt.Sprintf("DB 3/4 reverse transform (%s) + 4/4 import remote '%s'", ReplacementOptionsFromConfig(cfg, reversedReplacements).Engine, cfg.Remote.DB)
-	spinner = startSpinner(label + "...")
-	stopProgress := startDBProgress(ctx, spinner, label, progress)
+	label := "DB 3-4/4 remote"
+	status = startStatus(label + ": transforming and importing...")
+	stopProgress := startDBProgress(ctx, status, label, progress)
 	if err := writeTransformedDump(ctx, dump, cfg, reversedReplacements, dumpDB, "db_reverse.sql", provider.WriteRemote, progress); err != nil {
 		stopProgress()
-		spinner.Fail(fmt.Sprintf("Stage 3/4 + 4/4 failed: remote database import: %v", err))
+		status.fail(fmt.Sprintf("Stages 3-4/4 failed: remote database import: %v", err))
 		return fmt.Errorf("failed to write to remote db: %w", err)
 	}
 	stopProgress()
-	spinner.Success(fmt.Sprintf("Stage 4/4 complete: wrote %s to remote database '%s'", formatBytes(progress.outputBytes.Load()), cfg.Remote.DB))
+	status.success(fmt.Sprintf("Stages 3-4/4 complete: wrote %s to remote database '%s'", formatBytes(progress.outputBytes.Load()), cfg.Remote.DB))
 
 	return nil
 }
@@ -320,7 +320,10 @@ func (r *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func startDBProgress(ctx context.Context, spinner *pterm.SpinnerPrinter, label string, progress *dbStreamProgress) func() {
+func startDBProgress(ctx context.Context, status liveStatus, label string, progress *dbStreamProgress) func() {
+	if !status {
+		return func() {}
+	}
 	done := make(chan struct{})
 	stopped := make(chan struct{})
 	started := time.Now()
@@ -341,7 +344,7 @@ func startDBProgress(ctx context.Context, spinner *pterm.SpinnerPrinter, label s
 					lastTotal = total
 					lastProgressAt = time.Now()
 				}
-				spinner.UpdateText(dbProgressText(label, sourceBytes, outputBytes, time.Since(started), time.Since(lastProgressAt)))
+				status.update(dbProgressText(label, sourceBytes, outputBytes, time.Since(started), time.Since(lastProgressAt)))
 			case <-done:
 				return
 			case <-ctx.Done():
@@ -357,9 +360,9 @@ func startDBProgress(ctx context.Context, spinner *pterm.SpinnerPrinter, label s
 }
 
 func dbProgressText(label string, sourceBytes, outputBytes int64, elapsed, idle time.Duration) string {
-	message := fmt.Sprintf("%s (read %s, sent %s, elapsed %s)", label, formatBytes(sourceBytes), formatBytes(outputBytes), elapsed.Round(time.Second))
+	message := fmt.Sprintf("%s: sent %s, read %s, %s", label, formatBytes(outputBytes), formatBytes(sourceBytes), elapsed.Round(time.Second))
 	if idle >= 10*time.Second {
-		message += fmt.Sprintf(" — idle %s", idle.Round(time.Second))
+		message += fmt.Sprintf(", idle %s", idle.Round(time.Second))
 	}
 	return message
 }

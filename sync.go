@@ -49,22 +49,22 @@ func SyncFiles(ctx context.Context, cfg *Config, reverse bool) error {
 			pterm.DefaultBulletList.WithItems(details).Render()
 		}
 
-		spinner := startSpinner("Running rsync...")
+		status := startStatus("Running rsync...")
 		if err := runRsync(ctx, cfg, item, remotePath, localPath, reverse); err != nil {
-			spinner.Fail(fmt.Sprintf("Rsync failed: %v", err))
+			status.fail(fmt.Sprintf("Rsync failed: %v", err))
 			return err
 		} else {
-			spinner.Success("Rsync completed")
+			status.success("Rsync completed")
 		}
 
 		if item.Replace && !reverse && len(cfg.DBReplace) > 0 {
-			spinner := startSpinner("Applying replacements to synced text files...")
+			status := startStatus("Applying replacements to synced text files...")
 			changed, err := applyFileReplacementsContext(ctx, localPath, cfg.DBReplace, item.Exclude)
 			if err != nil {
-				spinner.Fail(fmt.Sprintf("File replacements failed: %v", err))
+				status.fail(fmt.Sprintf("File replacements failed: %v", err))
 				return err
 			}
-			spinner.Success(fmt.Sprintf("Updated %d synced text files", changed))
+			status.success(fmt.Sprintf("Updated %d synced text files", changed))
 		}
 		fmt.Println()
 	}
